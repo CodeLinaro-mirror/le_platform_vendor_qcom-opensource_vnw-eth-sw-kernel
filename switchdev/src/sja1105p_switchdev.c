@@ -56,6 +56,7 @@
 #endif
 
 /* added with Linux commit d643a75ac2bcc559994405d29c50ed086aeae434 */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(4, 12, 14)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 2, 0)
 #define SET_SWDEV_OPS(ndev, ops) ndev->swdev_ops = &ops
@@ -64,6 +65,7 @@
 #endif
 #else
 #define SET_SWDEV_OPS(ndev, ops) SWITCHDEV_SET_OPS(ndev, &ops)
+#endif
 #endif
 
 enum { UP, DOWN } linkstatus_t;
@@ -117,9 +119,16 @@ void copy_mac(const unsigned char *from, unsigned char *to);
 /****************************netdev ops****************************************/
 
 /* Adds an FDB entry to dev for addr */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+static int nxp_port_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
+			    struct net_device *netdev,
+			    const unsigned char *addr, const u16 vid, u16 nlm_flags,
+							struct netlink_ext_ack *extack)
+#else
 static int nxp_port_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 			    struct net_device *netdev,
 			    const unsigned char *addr, const u16 vid, u16 nlm_flags)
+#endif
 {
 	int err;
 	nxp_port_data_t *nxp_port;
@@ -483,8 +492,11 @@ static void set_port_linkstatus(struct net_device *netdev, int status)
 		rtnl_lock();
 
 	netdev->operstate = (status == UP) ? IF_OPER_UP : IF_OPER_DOWN;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 	dev_change_flags(netdev, flags);
-
+#else
+	dev_change_flags(netdev, flags, NULL);
+#endif
 	if (needlock)
 		rtnl_unlock();
 }
@@ -830,6 +842,7 @@ static int nxp_port_swdev_port_stp_update(struct net_device *netdev, u8 state)
 }
 
 /* attr based ops introduced with Linux commit 3094333d9089d43e8b8f0418676fa6ae06c27b51 */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 1)
 
 static int nxp_port_obj_add(struct net_device *netdev,
@@ -872,8 +885,9 @@ static int nxp_port_attr_set(struct net_device *netdev,
 }
 
 #endif
-
+#endif
 /********************************ethtool_ops***********************************/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 static int nxp_port_get_settings(struct net_device *netdev, struct ethtool_cmd *ecmd)
 {
 	int ret = -ENODEV;
@@ -893,6 +907,29 @@ static int nxp_port_get_settings(struct net_device *netdev, struct ethtool_cmd *
 
 	return ret;
 }
+#else
+static int nxp_port_get_settings(struct net_device *netdev, struct ethtool_link_ksettings *ecmd)
+{
+	int ret = -ENODEV;
+
+	if (netdev->phydev) {
+		struct phy_device *phydev = netdev->phydev;
+
+		ecmd->base.speed = phydev->speed;
+		ecmd->base.duplex = phydev->duplex;
+		ecmd->base.autoneg = phydev->autoneg;
+		ethtool_convert_legacy_u32_to_link_mode(ecmd->link_modes.supported, phydev->supported);
+		ethtool_convert_legacy_u32_to_link_mode(ecmd->link_modes.advertising, phydev->advertising);
+		ecmd->base.phy_address = phydev->PHYDEV_ADDR;
+
+		ret = 0;
+	}
+
+	return ret;
+}
+#endif
+
+
 
 /************** helper functions for link/speed transitions *******************/
 
@@ -998,6 +1035,19 @@ static void nxp_adjust_link(struct net_device *netdev)
 }
 
 /**********************************nw_ops**************************************/
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+static const struct net_device_ops nxp_port_netdev_ops = {
+	.ndo_fdb_add		= nxp_port_fdb_add,
+	.ndo_fdb_del		= nxp_port_fdb_del,
+	.ndo_fdb_dump		= nxp_port_fdb_dump,
+	.ndo_get_stats64	= nxp_get_stats,
+	.ndo_vlan_rx_add_vid	= nxp_port_vlan_rx_add_vid,
+	.ndo_vlan_rx_kill_vid	= nxp_port_vlan_rx_kill_vid,
+	.ndo_get_phys_port_name	= nxp_port_get_phys_port_name,
+	.ndo_start_xmit		= nxp_port_tx, /* required, cannot be NULL */
+	.ndo_get_port_parent_id	= nxp_port_swdev_parent_id_get,
+};
+#else
 static const struct net_device_ops nxp_port_netdev_ops = {
 	.ndo_fdb_add		= nxp_port_fdb_add,
 	.ndo_fdb_del		= nxp_port_fdb_del,
@@ -1008,13 +1058,14 @@ static const struct net_device_ops nxp_port_netdev_ops = {
 	.ndo_get_phys_port_name	= nxp_port_get_phys_port_name,
 	.ndo_start_xmit		= nxp_port_tx, /* required, cannot be NULL */
 };
-
+#endif
 /**********************************sw_ops**************************************/
 #ifndef CONFIG_NET_SWITCHDEV
 #error CONFIG_NET_SWITCHDEV is not configured!
 #endif
 
 /* Terminology changed in Linux commit 9d47c0a2d958e06322c88245749278633d333cca */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 2, 1)
 static const struct swdev_ops nxp_port_swdev_ops = {
 	.swdev_parent_id_get 	= nxp_port_swdev_parent_id_get,
@@ -1028,10 +1079,14 @@ static const struct switchdev_ops nxp_port_swdev_ops = {
 	.switchdev_port_obj_del		= nxp_port_obj_del,
 };
 #endif
-
+#endif
 /********************************ethtool_ops***********************************/
 static const struct ethtool_ops nxp_port_ethtool_ops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 	.get_settings		= nxp_port_get_settings,
+#else
+	.get_link_ksettings	 = nxp_port_get_settings,
+#endif
 };
 
 /*******************************************************************************
@@ -1171,10 +1226,11 @@ static void attach_phydev(struct net_device *netdev)
 	/* force one iteration of the phy state machine
 	 * This ensures adjust_link() is called at least once
 	 */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 	mutex_lock(&phydev->lock);
 	phydev->state = PHY_CHANGELINK;
 	mutex_unlock(&phydev->lock);
-
+#endif
 	if (verbosity > 0)
 		netdev_alert(
 			netdev,
@@ -1369,7 +1425,9 @@ int register_port(struct port_desc *p_desc, int port, int unused)
 	/* populate netdev */
 	netdev->netdev_ops = &nxp_port_netdev_ops;
 	netdev->ethtool_ops = &nxp_port_ethtool_ops;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 	SET_SWDEV_OPS(netdev, nxp_port_swdev_ops);
+#endif
 
 
 	/* Flags:
