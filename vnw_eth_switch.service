@@ -32,9 +32,10 @@
 Description=Ethernet Switch Service
 After=network.target network-online.target QCMAP_ConnectionManagerd.service
 SourcePath=/usr/lib/modules/`uname -r`/extra/sja1105pqrs.ko
-#ConditionPathExists=/dev/emac
+ConditionPathExists=/dev/emac
 
 [Service]
+Type=oneshot
 Restart=on-failure
 RemainAfterExit=yes
 ExecStart=/bin/sh -c '/sbin/insmod /usr/lib/modules/`uname -r`/extra/sja1105pqrs.ko'
